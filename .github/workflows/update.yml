@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   update:
@@ -30,3 +31,36 @@ jobs:
             git commit -m "Update combined blocklists [skip ci]"
             git push
           fi
+      - name: Open or update failure issue
+        if: failure()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Blocklist update workflow failed"
+          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "Still failing. Run: $RUN_URL"
+          else
+            gh issue create --title "$title" \
+              --body "The scheduled blocklist update failed, so the published lists may go stale. Failed run: $RUN_URL
+
+          This issue is closed automatically by the next successful run."
+          fi
+      - name: Close failure issue on recovery
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Blocklist update workflow failed"
+          gh issue list --state open --search "in:title \"$title\"" --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" |
+          while read -r num; do
+            gh issue close "$num" --comment "Recovered: the update workflow succeeded again. Run: $RUN_URL"
+          done
